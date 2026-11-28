@@ -1,8 +1,8 @@
 # PoliteMonsters
 
-D2RLoader plugin for Diablo II: Resurrected. While an inventory-style screen is open, monsters
-stop acting and the player cannot walk or run. The world itself keeps running. Closing the
-screen returns control immediately.
+D2RLoader plugin for Diablo II: Resurrected. While an inventory-style screen is open, monsters 
+and friendlies stop attacking and the player cannot walk or run. The world itself keeps running. 
+Closing the screen returns control immediately.
 
 Works on D2R **3.0.91636** (single player). Addresses are hardcoded for that build.
 
