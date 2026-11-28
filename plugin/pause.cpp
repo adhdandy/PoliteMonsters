@@ -12,9 +12,9 @@ static constexpr D2RL::PluginInfo PausePluginInfo {
 	.abiVersion  = D2RL_PLUGIN_ABI_VERSION,
 	.id          = "d2r-pause",
 	.name        = "D2R True Pause",
-	.version     = "5.2.0",
+	.version     = "5.6.0",
 	.author      = "D2RPause",
-	.description = "Skips monster AI while game screens are open or F9.",
+	.description = "Postpones monster AI while game screens are open or F9.",
 	.flags       = D2RL::PluginFlags::Client | D2RL::PluginFlags::NativeHooks,
 };
 
@@ -28,19 +28,61 @@ static int g_openPanelCount = 0;
 using IsInGameFn = bool(__cdecl*)();
 static IsInGameFn g_isInGame = nullptr;
 
-// D2R 3.0.91636 monster AI dispatcher.
+// D2R 3.0.91636 monster AI dispatcher (event type 2 handler).
 static constexpr uint64_t kRvaAiDispatch = 0x4A2A00;
 static constexpr unsigned char kPrefixAiDispatch[16] = {
 	0x48, 0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4C, 0x24, 0x08, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48,
 };
 static constexpr uint32_t kExpectedAiDispatch = 74;
 
+// Event helpers: find/remove events of a type, then add one for a later frame.
+static constexpr uint64_t kRvaEventFind = 0x48B890;
+static constexpr unsigned char kPrefixEventFind[12] = {
+	0x40, 0x53, 0x56, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC,
+};
+static constexpr uint64_t kRvaEventAdd = 0x48B720;
+static constexpr unsigned char kPrefixEventAdd[11] = {
+	0x48, 0x83, 0xEC, 0x48, 0x8B, 0x84, 0x24, 0x80, 0x00, 0x00, 0x00,
+};
+
+static constexpr int kEventAiThink = 2;
+static constexpr uint64_t kUnitMode = 0xC;
+static constexpr uint64_t kUnitId = 0x8;
+
 using AiDispatchFn = void(__fastcall*)(void* game, void* unit, uint64_t a3, uint64_t a4, uint64_t a5) noexcept;
+using EventFindFn = void(__fastcall*)(void* game, void* unit, int type, int param) noexcept;
+using EventAddFn = void(__fastcall*)(void* game, void* unit, int type, int frame, uint32_t p1, uint32_t p2, uint32_t p3) noexcept;
 static AiDispatchFn g_origAiDispatch = nullptr;
+static EventFindFn g_eventFind = nullptr;
+static EventAddFn g_eventAdd = nullptr;
+static void* g_game = nullptr;
+static int g_postponed = 0;
+static bool g_resumed = true;
 
 static void __fastcall HkAiDispatch(void* game, void* unit, uint64_t a3, uint64_t a4, uint64_t a5) noexcept {
-	if (g_aiHold.load(std::memory_order_acquire) || g_origAiDispatch == nullptr) {
+	g_game = game;
+	if (g_aiHold.load(std::memory_order_acquire)) {
+		if (g_eventFind != nullptr && g_eventAdd != nullptr && unit != nullptr) {
+			g_eventFind(game, unit, kEventAiThink, 0);
+			g_eventAdd(game, unit, kEventAiThink, 0, 0, 0, 0);
+			++g_postponed;
+			if (g_postponed == 1) {
+				auto* const bytes = static_cast<unsigned char*>(unit);
+				char message[160] {};
+				std::snprintf(message, sizeof(message), "ai: think postponed id=%d mode=%d.",
+					*reinterpret_cast<const int*>(bytes + kUnitId),
+					*reinterpret_cast<const int*>(bytes + kUnitMode));
+				g_context->LogInfo(message);
+			}
+		}
 		return;
+	}
+	if (g_origAiDispatch == nullptr) {
+		return;
+	}
+	if (!g_resumed) {
+		g_resumed = true;
+		g_context->LogInfo("ai: dispatcher resumed after release.");
 	}
 	g_origAiDispatch(game, unit, a3, a4, a5);
 }
@@ -97,6 +139,13 @@ static bool InstallHooks() noexcept {
 		g_context->LogError("ai: exeBase unavailable.");
 		return false;
 	}
+	if (std::memcmp(reinterpret_cast<const void*>(g_context->exeBase + kRvaEventFind), kPrefixEventFind, sizeof(kPrefixEventFind)) != 0
+		|| std::memcmp(reinterpret_cast<const void*>(g_context->exeBase + kRvaEventAdd), kPrefixEventAdd, sizeof(kPrefixEventAdd)) != 0) {
+		g_context->LogError("ai: event helpers not recognised, AI postpone disabled.");
+		return false;
+	}
+	g_eventFind = reinterpret_cast<EventFindFn>(g_context->exeBase + kRvaEventFind);
+	g_eventAdd = reinterpret_cast<EventAddFn>(g_context->exeBase + kRvaEventAdd);
 	if (g_origAiDispatch == nullptr && !InstallOne(kRvaAiDispatch, kPrefixAiDispatch, sizeof(kPrefixAiDispatch), kExpectedAiDispatch, &HkAiDispatch,
 			reinterpret_cast<void**>(&g_origAiDispatch), "AI dispatcher")) {
 		return false;
@@ -111,10 +160,12 @@ static void Engage(const char* reason) noexcept {
 	if (!InstallHooks()) {
 		return;
 	}
+	g_postponed = 0;
+	g_resumed = false;
 	g_aiHold.store(true, std::memory_order_release);
 	g_engaged = true;
 	char message[160] {};
-	std::snprintf(message, sizeof(message), "ai: engaged (%s), monster AI dispatcher held.", reason);
+	std::snprintf(message, sizeof(message), "ai: engaged (%s), monster AI postponed.", reason);
 	g_context->LogInfo(message);
 }
 
@@ -125,7 +176,7 @@ static void Disengage(const char* reason) noexcept {
 	g_aiHold.store(false, std::memory_order_release);
 	g_engaged = false;
 	char message[160] {};
-	std::snprintf(message, sizeof(message), "ai: released (%s).", reason);
+	std::snprintf(message, sizeof(message), "ai: released (%s), postponed=%d.", reason, g_postponed);
 	g_context->LogInfo(message);
 }
 
@@ -237,6 +288,6 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
 		return false;
 	}
 
-	context->LogInfo("ai: loaded. Panel-open monster AI dispatcher gate.");
+	context->LogInfo("ai: loaded. Monster think postponement gate.");
 	return true;
 }
