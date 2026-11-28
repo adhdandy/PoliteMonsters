@@ -1,68 +1,83 @@
-# D2RPause
+# PoliteMonsters
 
-> **⚠️ WARNING — EXPERIMENTAL, BUGGY, NOT RECOMMENDED FOR USE.**
->
-> Proof-of-concept D2RLoader plugin. Do not install for normal play. Known broken behaviours
-> are listed below. Nothing here is upstream-supported. Use at your own risk.
+D2RLoader plugin for Diablo II: Resurrected. While an inventory-style screen is open, monsters
+stop acting and the player cannot walk or run. The world itself keeps running. Closing the
+screen returns control immediately.
 
-D2RLoader plugin for Diablo II: Resurrected that pauses the world while UI screens
-(inventory, character, skills, quest log, waypoint, stash, …) are open, so screens can be
-used while the game world is frozen. Each keyboard/mouse/controller input advances the world
-by a few frames. God mode is enabled while paused.
+Works on D2R **3.0.91636** (single player). Addresses are hardcoded for that build.
 
-## Status
+## What it does
 
-| Area | State |
+| Situation | Behaviour |
 |---|---|
-| Pause on screen open/close (layout name match) | works |
-| Input → world tick (keyboard, mouse, XInput pads) | works |
-| `god` while paused, restore on close | works |
-| Manual pause toggle (F9) | works |
-| Enemies stay still during input ticks | **broken** — without `monfreeze` they advance a few frames per input |
-| Player stays still when a screen opens mid-walk | **broken** — the server path keeps running; player drifts per input |
-| `monfreeze` support | **disabled** — holding `monfreeze` while paused + moving items reliably leaves NPCs permanently frozen (see below) |
+| Inventory / character / skills / quest log / waypoint / cube / stash / hireling / party / options open | Monster AI thinks postponed, player walk/run requests refused |
+| F9 pressed | Same gate toggled manually |
+| Screen closed | AI resumes on its next think, movement works normally |
+| World, timers, buffs, projectiles in flight | Keep running |
 
-### Known bug: stuck NPCs
+Panels are detected through `SharedEventService` UI messages (`OpenPanel` / `ClosePanel` with
+layout names), not by polling.
 
-`monfreeze 1` while the world is paused, then moving any inventory item (slot→slot, same
-slot, drop to ground), leaves monsters/NPCs frozen after unpause until they despawn by
-distance. `monfreeze` without pause is fine. Root cause not found; plugin therefore does not
-set `monfreeze`.
+## What it does not do
+
+- It is not a pause. The game world continues; only monster AI and player movement are held.
+- Projectiles and effects already in flight still travel and can still hit. There is no god
+  mode and no damage immunity.
+- Movement skills (teleport, charge, whirlwind) are not blocked. Only walk/run requests are.
+- No `pause`, no `god`, no `monfreeze` globals are touched. Those were the old design and are
+  gone.
+- Multiplayer is untested.
 
 ## How it works
 
-No hooks. The plugin locates the decrypted game image through D2RCore's game-base slot and
-writes the same globals the loader's debug features use (runtime RVAs for D2R **3.0.91636**;
-these do not exist in the packed on-disk `D2R.exe`):
+Monster AI runs as game events. The event executor calls the type-2 think handler and frees the
+event afterwards. Dropping the call kills the AI event chain permanently, which is what earlier
+builds did. This plugin instead keeps the chain alive:
 
-- `pause` dword `D2R.exe+0x2A23448` — world frame gate (`pause && !advance` skips the world block)
-- `advance` dword `D2R.exe+0x2A2344C` — one-frame advance request, engine clears it per frame
-- `god` bytes `D2R.exe+0x2AA6A69`, `+0x2AA6A6A`, `+0x2AA6200`
+- Blocks `0x4A2A00` (AI think handler) while a panel is open. Each blocked think is re-queued
+  for the next frame with `0x48B890` (remove pending type-2 event) + `0x48B720` (add type-2
+  event), the same pattern the engine's own idle tactic uses.
+- Blocks `0x4F3C70` and `0x4F3B80` (player walk/run request handlers, packet table
+  `0x1D2A790`). While open they return success without creating a path. Input device is
+  irrelevant: mouse and controller both send the same packets.
 
-Screen detection uses `SharedEventService::registerUiMessageListener` (`PanelManager` /
-`OpenPanel` / `ClosePanel` with layout names, e.g. `PlayerInventoryExpansionLayout`).
+All hooks are inline hooks installed through D2RLoader, byte-verified against the game image.
+Closing the panel flips one atomic flag; nothing to wake, no unit state written, no stuck NPCs.
 
-Versions are hardcoded for one game build. Do not expect them to work on another.
+## Install
 
-## Files
+1. Install D2RLoader for the matching game build.
+2. Copy `d2r-politemonsters.dll` into `d2rloader/plugins/`.
+3. Remove any older `d2r-pause.dll` from that folder — both would install the same hooks.
 
-- `plugin/pause.cpp` — main plugin (`d2r-pause.dll`)
-- `plugin/imagedump.cpp` — in-process memory dumper used to create the runtime image dump and
-  shadow-module walk during research
-- `tools/scan_rip_refs.py` — RIP-relative xref scanner (capstone; handles memory-dumped images)
-- `RESEARCH.md` — working notes: confirmed addresses, disassembly findings, failed attempts,
-  the stuck-NPC repro
+Log lines on open/close show hook state and counts:
+
+```
+ai: AI dispatcher hooked at 0x4A2A00.
+ai: walk request hooked at 0x4F3C70.
+ai: walk-to request hooked at 0x4F3B80.
+ai: engaged (PlayerInventoryExpansionLayout), monster AI postponed.
+ai: released (PlayerInventoryExpansionLayout), postponed=N.
+ai: dispatcher resumed after release.
+```
 
 ## Build
 
-Requires CMake ≥ 3.29, MSVC/clang-cl, and the D2RLoader PluginSDK.
+Requires CMake ≥ 3.29, MSVC, and the D2RLoader PluginSDK.
 
 ```sh
 cmake -S plugin -B plugin/build -DD2RL_SDK_DIR=<path-to-PluginSDK>
-cmake --build plugin/build --config Release
+cmake --build plugin/build --config Release --target d2r-pause
 ```
 
-Copy `plugin/build/bin/d2r-pause.dll` into `d2rloader/plugins/`.
+Output: `plugin/build/bin/d2r-politemonsters.dll`.
+
+## Files
+
+- `plugin/pause.cpp` — main plugin (`d2r-politemonsters.dll`)
+- `plugin/imagedump.cpp` — in-process memory dumper used for reverse engineering
+- `tools/scan_rip_refs.py` — RIP-relative xref scanner (capstone, handles memory-dumped images)
+- `RESEARCH.md` — address notes, disassembly findings, failed attempts
 
 ## License
 

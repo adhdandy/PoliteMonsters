@@ -10,11 +10,11 @@
 static constexpr D2RL::PluginInfo PausePluginInfo {
 	.infoSize    = D2RL::PluginInfoSize,
 	.abiVersion  = D2RL_PLUGIN_ABI_VERSION,
-	.id          = "d2r-pause",
-	.name        = "D2R True Pause",
-	.version     = "5.6.0",
+	.id          = "politemonsters",
+	.name        = "PoliteMonsters",
+	.version     = "1.0.0",
 	.author      = "D2RPause",
-	.description = "Postpones monster AI while game screens are open or F9.",
+	.description = "Stops monster AI and player movement while game screens are open or F9.",
 	.flags       = D2RL::PluginFlags::Client | D2RL::PluginFlags::NativeHooks,
 };
 
@@ -49,12 +49,27 @@ static constexpr int kEventAiThink = 2;
 static constexpr uint64_t kUnitMode = 0xC;
 static constexpr uint64_t kUnitId = 0x8;
 
+// Player walk/run request handlers. Packet table 0x1D2A790, 8-byte entries:
+// 0x01 / 0x03 call 0x4F3C70, 0x02 / 0x04 call 0x4F3B80.
+static constexpr uint64_t kRvaMoveWalk = 0x4F3C70;
+static constexpr unsigned char kPrefixMoveWalk[16] = {
+	0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x54, 0x41, 0x57, 0x48,
+};
+static constexpr uint64_t kRvaMoveTo = 0x4F3B80;
+static constexpr unsigned char kPrefixMoveTo[16] = {
+	0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48,
+};
+static constexpr uint32_t kExpectedMove = 19;
+
 using AiDispatchFn = void(__fastcall*)(void* game, void* unit, uint64_t a3, uint64_t a4, uint64_t a5) noexcept;
 using EventFindFn = void(__fastcall*)(void* game, void* unit, int type, int param) noexcept;
 using EventAddFn = void(__fastcall*)(void* game, void* unit, int type, int frame, uint32_t p1, uint32_t p2, uint32_t p3) noexcept;
+using MoveRequestFn = int(__fastcall*)(void* game, void* player, int kind, const void* packet, uint32_t size) noexcept;
 static AiDispatchFn g_origAiDispatch = nullptr;
 static EventFindFn g_eventFind = nullptr;
 static EventAddFn g_eventAdd = nullptr;
+static MoveRequestFn g_origMoveWalk = nullptr;
+static MoveRequestFn g_origMoveTo = nullptr;
 static void* g_game = nullptr;
 static int g_postponed = 0;
 static bool g_resumed = true;
@@ -85,6 +100,20 @@ static void __fastcall HkAiDispatch(void* game, void* unit, uint64_t a3, uint64_
 		g_context->LogInfo("ai: dispatcher resumed after release.");
 	}
 	g_origAiDispatch(game, unit, a3, a4, a5);
+}
+
+static int __fastcall HkMoveWalk(void* game, void* player, int kind, const void* packet, uint32_t size) noexcept {
+	if (g_aiHold.load(std::memory_order_acquire) || g_origMoveWalk == nullptr) {
+		return 0;
+	}
+	return g_origMoveWalk(game, player, kind, packet, size);
+}
+
+static int __fastcall HkMoveTo(void* game, void* player, int kind, const void* packet, uint32_t size) noexcept {
+	if (g_aiHold.load(std::memory_order_acquire) || g_origMoveTo == nullptr) {
+		return 0;
+	}
+	return g_origMoveTo(game, player, kind, packet, size);
 }
 
 static bool SetAddPanel(const char* name) noexcept {
@@ -148,6 +177,14 @@ static bool InstallHooks() noexcept {
 	g_eventAdd = reinterpret_cast<EventAddFn>(g_context->exeBase + kRvaEventAdd);
 	if (g_origAiDispatch == nullptr && !InstallOne(kRvaAiDispatch, kPrefixAiDispatch, sizeof(kPrefixAiDispatch), kExpectedAiDispatch, &HkAiDispatch,
 			reinterpret_cast<void**>(&g_origAiDispatch), "AI dispatcher")) {
+		return false;
+	}
+	if (g_origMoveWalk == nullptr && !InstallOne(kRvaMoveWalk, kPrefixMoveWalk, sizeof(kPrefixMoveWalk), kExpectedMove, &HkMoveWalk,
+			reinterpret_cast<void**>(&g_origMoveWalk), "walk request")) {
+		return false;
+	}
+	if (g_origMoveTo == nullptr && !InstallOne(kRvaMoveTo, kPrefixMoveTo, sizeof(kPrefixMoveTo), kExpectedMove, &HkMoveTo,
+			reinterpret_cast<void**>(&g_origMoveTo), "walk-to request")) {
 		return false;
 	}
 	return true;

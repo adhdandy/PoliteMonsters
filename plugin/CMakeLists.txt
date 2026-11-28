@@ -45,7 +45,7 @@ add_library(d2r-pause SHARED
 target_include_directories(d2r-pause PRIVATE "${D2RL_SDK_DIR}/include")
 
 set_target_properties(d2r-pause PROPERTIES
-	OUTPUT_NAME "d2r-pause"
+	OUTPUT_NAME "d2r-politemonsters"
 	PREFIX ""
 	RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin"
 	RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"

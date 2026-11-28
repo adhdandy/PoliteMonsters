@@ -593,6 +593,11 @@ Three read-only static worker assignments on `D2RCore.dll` (D2RLoader 1.3.1-beta
 | 2026-11-27 | `monfreeze` + pause = stuck-NPC trigger | `monfreeze 1` → item move → `monfreeze 0` **without pause: clean**. With plugin pause held and `monfreeze=1`, any inventory item move (slot→slot, same slot, drop to ground) freezes NPCs permanently. v1.8 ships without `monfreeze`. |
 | 2026-11-27 | Wake-kick attempt (v2.9) | Failed. Stuck signature seen in one session (mode 12 ×2, mode 0 + live path). Release-time scan by unit-table entries found **zero** entries in a town session → no `wake:` lines. Unit lists not reliably reachable from plugin memory scans. |
 | 2026-11-27 | v3.0 ships monfreeze off | Default: pause + god + F9/screens + 3-tick bursts, **no monfreeze** → no stuck NPCs; cost = monsters advance 3 frames per input tick while paused. Root cause (monfreeze gates × sparse ticks) left to upstream. |
+| 2026-11-28 | AI gate + mode reset (v5.4) | **Failed, harmful.** `0x448400(unit, mode)` returns the mode-table entry; `+0x10` is the per-unit AI runner (`0x4449E0` / `0x444D40`). Mode 1 (stand) has **no runner**, so resetting stuck units to mode 1 parked them and stopped all AI dispatch (`queued=0` on later closes). |
+| 2026-11-28 | AI gate + runner re-arm (v5.5) | Re-arm calls the mode entry's own runner `(context, unit)` for each recorded unit, without touching mode. Runners: `0x4449E0` (modes 3–9, 14, and AI classes 0/1/4), `0x444D40` (AI classes 2/3). Bounded 16 units per tick, drained on the game thread from the `0x448400` and `0x4A2A00` hooks; unit currently executing is skipped. |
+| 2026-11-28 | AI think postpone (v5.6) | **Works.** Type-2 AI think is re-queued for the next frame via `0x48B890` + `0x48B720` instead of dropped, so the AI event chain survives the hold. Enemies stop on panel open and resume on close, no stuck NPCs. |
+| 2026-11-28 | monfreeze retest (v5.10-mf) | Failed. `monfreeze=1` held while a panel is open (no world pause) reproduces the stuck-NPC bug. Reverted. |
+| 2026-11-28 | Rename | Mod renamed PoliteMonsters (plugin id `politemonsters`, output `d2r-politemonsters.dll`). Player walk/run request handlers `0x4F3C70` / `0x4F3B80` gated while a panel is open. |
 
 ## Feasibility
 
