@@ -1,4 +1,5 @@
 plugin/build/
+__pycache__/
 *.dll
 *.lib
 *.exp
