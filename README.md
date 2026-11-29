@@ -20,7 +20,7 @@ layout names), not by polling.
 
 ## What it does not do
 
-- It is not a pause. The game world continues; only monster AI and player movement are held.
+- It is not a pause. The game world continues; only NPC AI is being held.
 - Projectiles and effects already in flight still travel and can still hit. There is no god
   mode and no damage immunity.
 - Movement skills (teleport, charge, whirlwind) are not blocked. Only walk/run requests are.
