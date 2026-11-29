@@ -238,9 +238,6 @@ static auto OnUiMessage(const D2RL::PluginContext* context, const D2RL::SharedEv
 	if (!isOpen && !isClose) {
 		return D2RL::SharedEvents::UiMessageAction::Continue;
 	}
-	char message[192] {};
-	std::snprintf(message, sizeof(message), "panel: %s %s", isOpen ? "open" : "close", event->text);
-	context->LogInfo(message);
 	if (!MatchesPausePanel(event->text)) {
 		return D2RL::SharedEvents::UiMessageAction::Continue;
 	}
@@ -248,11 +245,18 @@ static auto OnUiMessage(const D2RL::PluginContext* context, const D2RL::SharedEv
 		return D2RL::SharedEvents::UiMessageAction::Continue;
 	}
 	if (isOpen) {
-		if (SetAddPanel(event->text) && g_openPanelCount == 1) {
+		if (!SetAddPanel(event->text)) {
+			return D2RL::SharedEvents::UiMessageAction::Continue;
+		}
+		if (g_openPanelCount == 1) {
 			Engage(event->text);
 		}
 	} else {
+		const int before = g_openPanelCount;
 		SetRemovePanel(event->text);
+		if (g_openPanelCount == before) {
+			return D2RL::SharedEvents::UiMessageAction::Continue;
+		}
 		if (g_openPanelCount == 0) {
 			Disengage(event->text);
 		}
