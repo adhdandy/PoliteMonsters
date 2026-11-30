@@ -81,4 +81,4 @@ Output: `plugin/build/bin/d2r-politemonsters.dll`.
 
 ## License
 
-None granted. Do not redistribute.
+MIT License. See [LICENSE](LICENSE).
