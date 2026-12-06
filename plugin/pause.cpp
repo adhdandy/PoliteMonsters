@@ -14,7 +14,7 @@ static constexpr D2RL::PluginInfo PausePluginInfo {
 	.name        = "PoliteMonsters",
 	.version     = "1.0.0",
 	.author      = "D2RPause",
-	.description = "Stops monster AI and player movement while game screens are open or F9.",
+	.description = "Stops monster AI and player actions while game screens are open.",
 	.flags       = D2RL::PluginFlags::Client | D2RL::PluginFlags::NativeHooks,
 };
 
@@ -49,27 +49,19 @@ static constexpr int kEventAiThink = 2;
 static constexpr uint64_t kUnitMode = 0xC;
 static constexpr uint64_t kUnitId = 0x8;
 
-// Player walk/run request handlers. Packet table 0x1D2A790, 8-byte entries:
-// 0x01 / 0x03 call 0x4F3C70, 0x02 / 0x04 call 0x4F3B80.
-static constexpr uint64_t kRvaMoveWalk = 0x4F3C70;
-static constexpr unsigned char kPrefixMoveWalk[16] = {
-	0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x54, 0x41, 0x57, 0x48,
+static constexpr uint32_t kBlockedCommands[] = {
+	0x01, 0x02, 0x03, 0x04,
+	0x05, 0x06, 0x07, 0x08, 0x09, 0x0A,
+	0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11,
+	0x13, 0x38, 0x45, 0x4C, 0x4D,
 };
-static constexpr uint64_t kRvaMoveTo = 0x4F3B80;
-static constexpr unsigned char kPrefixMoveTo[16] = {
-	0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48,
-};
-static constexpr uint32_t kExpectedMove = 19;
 
 using AiDispatchFn = void(__fastcall*)(void* game, void* unit, uint64_t a3, uint64_t a4, uint64_t a5) noexcept;
 using EventFindFn = void(__fastcall*)(void* game, void* unit, int type, int param) noexcept;
 using EventAddFn = void(__fastcall*)(void* game, void* unit, int type, int frame, uint32_t p1, uint32_t p2, uint32_t p3) noexcept;
-using MoveRequestFn = int(__fastcall*)(void* game, void* player, int kind, const void* packet, uint32_t size) noexcept;
 static AiDispatchFn g_origAiDispatch = nullptr;
 static EventFindFn g_eventFind = nullptr;
 static EventAddFn g_eventAdd = nullptr;
-static MoveRequestFn g_origMoveWalk = nullptr;
-static MoveRequestFn g_origMoveTo = nullptr;
 static void* g_game = nullptr;
 static int g_postponed = 0;
 static bool g_resumed = true;
@@ -102,18 +94,37 @@ static void __fastcall HkAiDispatch(void* game, void* unit, uint64_t a3, uint64_
 	g_origAiDispatch(game, unit, a3, a4, a5);
 }
 
-static int __fastcall HkMoveWalk(void* game, void* player, int kind, const void* packet, uint32_t size) noexcept {
-	if (g_aiHold.load(std::memory_order_acquire) || g_origMoveWalk == nullptr) {
-		return 0;
+static auto __cdecl OnBlockedCommand(const D2RL::PluginContext*, const D2RL::Network::ClientCommandRequest* request, void*) noexcept -> D2RL::Network::ClientCommandOutcome {
+	if (g_aiHold.load(std::memory_order_acquire)) {
+		return D2RL::Network::ClientCommandOutcome::Rejected;
 	}
-	return g_origMoveWalk(game, player, kind, packet, size);
+	(void)request->callNext(request);
+	return D2RL::Network::ClientCommandOutcome::PassThrough;
 }
 
-static int __fastcall HkMoveTo(void* game, void* player, int kind, const void* packet, uint32_t size) noexcept {
-	if (g_aiHold.load(std::memory_order_acquire) || g_origMoveTo == nullptr) {
-		return 0;
+static void RegisterCommandWrappers(const D2RL::PluginContext* context) noexcept {
+	const D2RL::NetworkService* network = nullptr;
+	if (context->QueryService(&network) != D2RL::ServiceQueryResult::Success
+		|| !D2RL::HasNetworkServiceField(network, D2RL::NetworkServiceUnwrapClientCommandFieldEnd)) {
+		context->LogWarn("ai: network command wrappers unavailable, player actions not blocked.");
+		return;
 	}
-	return g_origMoveTo(game, player, kind, packet, size);
+	int wrapped = 0;
+	for (const uint32_t opcode : kBlockedCommands) {
+		const D2RL::Network::ClientCommandWrapperRegistration registration {
+			.structSize = D2RL::Network::ClientCommandWrapperRegistrationSize,
+			.opcode     = opcode,
+			.callback   = OnBlockedCommand,
+			.userData   = nullptr,
+		};
+		D2RL::Network::ClientCommandWrapperHandle handle = D2RL::Network::InvalidClientCommandWrapperHandle;
+		if (network->wrapClientCommand(context, &registration, &handle) == D2RL::Network::Result::Success) {
+			++wrapped;
+		}
+	}
+	char message[160] {};
+	std::snprintf(message, sizeof(message), "ai: %d client command opcodes wrapped.", wrapped);
+	context->LogInfo(message);
 }
 
 static bool SetAddPanel(const char* name) noexcept {
@@ -177,14 +188,6 @@ static bool InstallHooks() noexcept {
 	g_eventAdd = reinterpret_cast<EventAddFn>(g_context->exeBase + kRvaEventAdd);
 	if (g_origAiDispatch == nullptr && !InstallOne(kRvaAiDispatch, kPrefixAiDispatch, sizeof(kPrefixAiDispatch), kExpectedAiDispatch, &HkAiDispatch,
 			reinterpret_cast<void**>(&g_origAiDispatch), "AI dispatcher")) {
-		return false;
-	}
-	if (g_origMoveWalk == nullptr && !InstallOne(kRvaMoveWalk, kPrefixMoveWalk, sizeof(kPrefixMoveWalk), kExpectedMove, &HkMoveWalk,
-			reinterpret_cast<void**>(&g_origMoveWalk), "walk request")) {
-		return false;
-	}
-	if (g_origMoveTo == nullptr && !InstallOne(kRvaMoveTo, kPrefixMoveTo, sizeof(kPrefixMoveTo), kExpectedMove, &HkMoveTo,
-			reinterpret_cast<void**>(&g_origMoveTo), "walk-to request")) {
 		return false;
 	}
 	return true;
@@ -265,19 +268,8 @@ static auto OnUiMessage(const D2RL::PluginContext* context, const D2RL::SharedEv
 }
 
 static DWORD WINAPI WatchLoop(void*) noexcept {
-	bool f9Down = false;
 	while (true) {
 		Sleep(10);
-		const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-		if (f9 && !f9Down) {
-			if (g_engaged) {
-				g_openPanelCount = 0;
-				Disengage("F9");
-			} else if (g_isInGame == nullptr || g_isInGame()) {
-				Engage("F9");
-			}
-		}
-		f9Down = f9;
 		if (g_engaged && g_isInGame != nullptr && !g_isInGame()) {
 			g_openPanelCount = 0;
 			Disengage("left game");
@@ -300,6 +292,7 @@ D2RL_PLUGIN_EXPORT auto D2RLoaderLoadPlugin(const D2RL::PluginContext* context) 
 		return false;
 	}
 	g_isInGame = reinterpret_cast<IsInGameFn>(GetProcAddress(g_core, "IsInGame"));
+	RegisterCommandWrappers(context);
 
 	const HANDLE thread = CreateThread(nullptr, 0, WatchLoop, nullptr, 0, nullptr);
 	if (thread == nullptr) {

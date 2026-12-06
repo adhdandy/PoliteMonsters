@@ -1,8 +1,8 @@
 # PoliteMonsters
 
 D2RLoader plugin for Diablo II: Resurrected. While an inventory-style screen is open, monsters 
-and friendlies stop attacking and the player cannot walk or run. The world itself keeps running. 
-Closing the screen returns control immediately.
+and friendlies stop attacking and player movement, attack, and skill commands are refused. The 
+world itself keeps running. Closing the screen returns control immediately.
 
 Works on D2R **3.0.91636** (single player). Addresses are hardcoded for that build.
 
@@ -10,8 +10,7 @@ Works on D2R **3.0.91636** (single player). Addresses are hardcoded for that bui
 
 | Situation | Behaviour |
 |---|---|
-| Inventory / character / skills / quest log / waypoint / cube / stash / hireling / party / options open | Monster AI thinks postponed, player walk/run requests refused |
-| F9 pressed | Same gate toggled manually |
+| Inventory / character / skills / quest log / waypoint / cube / stash / hireling / party / options open | Monster AI thinks postponed; movement, attack, skill, and interact commands refused |
 | Screen closed | AI resumes on its next think, movement works normally |
 | World, timers, buffs, projectiles in flight | Keep running |
 
@@ -23,7 +22,7 @@ layout names), not by polling.
 - It is not a pause. The game world continues; only NPC AI is being held.
 - Projectiles and effects already in flight still travel and can still hit. There is no god
   mode and no damage immunity.
-- Movement skills (teleport, charge, whirlwind) are not blocked. Only walk/run requests are.
+- Item, potion, and UI commands stay allowed so the open screen remains usable.
 - No `pause`, no `god`, no `monfreeze` globals are touched. Those were the old design and are
   gone.
 - Multiplayer is untested.
@@ -37,12 +36,12 @@ builds did. This plugin instead keeps the chain alive:
 - Blocks `0x4A2A00` (AI think handler) while a panel is open. Each blocked think is re-queued
   for the next frame with `0x48B890` (remove pending type-2 event) + `0x48B720` (add type-2
   event), the same pattern the engine's own idle tactic uses.
-- Blocks `0x4F3C70` and `0x4F3B80` (player walk/run request handlers, packet table
-  `0x1D2A790`). While open they return success without creating a path. Input device is
-  irrelevant: mouse and controller both send the same packets.
-
-All hooks are inline hooks installed through D2RLoader, byte-verified against the game image.
-Closing the panel flips one atomic flag; nothing to wake, no unit state written, no stuck NPCs.
+- Wraps the client command opcodes for walk/run, skills, attacks, interaction, and entity
+  actions through `NetworkService`. While engaged each wrapper rejects the command before the
+  host handles it. Item, potion, and UI opcodes are not wrapped.
+- The AI hook is an inline hook installed through D2RLoader, byte-verified against the game
+  image. The command wrappers use the supported SDK service, so they have no per-build RVAs.
+  Closing the panel flips one atomic flag; nothing to wake, no unit state written, no stuck NPCs.
 
 ## Install
 
@@ -54,8 +53,7 @@ Log lines on open/close show hook state and counts:
 
 ```
 ai: AI dispatcher hooked at 0x4A2A00.
-ai: walk request hooked at 0x4F3C70.
-ai: walk-to request hooked at 0x4F3B80.
+ai: 21 client command opcodes wrapped.
 ai: engaged (PlayerInventoryExpansionLayout), monster AI postponed.
 ai: released (PlayerInventoryExpansionLayout), postponed=N.
 ai: dispatcher resumed after release.
