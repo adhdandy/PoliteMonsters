@@ -4,7 +4,8 @@ D2RLoader plugin for Diablo II: Resurrected. While an inventory-style screen is 
 and friendlies stop attacking and player movement, attack, and skill commands are refused. The 
 world itself keeps running. Closing the screen returns control immediately.
 
-Works on D2R **3.0.91636** (single player). Addresses are hardcoded for that build.
+Works on D2R **3.0.91636 and later** (single player). Addresses are hardcoded for 3.0.91636 and
+have continued to work on later builds.
 
 ## Why
 
