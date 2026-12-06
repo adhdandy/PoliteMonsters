@@ -11,7 +11,6 @@ Works on D2R **3.0.91636** (single player). Addresses are hardcoded for that bui
 | Situation | Behaviour |
 |---|---|
 | Inventory / character / skills / quest log / waypoint / cube / stash / hireling / party / options open | Monster AI thinks postponed; movement, attack, skill, and interact commands refused |
-| F9 pressed | Same gate toggled manually |
 | Screen closed | AI resumes on its next think, movement works normally |
 | World, timers, buffs, projectiles in flight | Keep running |
 

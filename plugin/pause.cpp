@@ -14,7 +14,7 @@ static constexpr D2RL::PluginInfo PausePluginInfo {
 	.name        = "PoliteMonsters",
 	.version     = "1.0.0",
 	.author      = "D2RPause",
-	.description = "Stops monster AI and player actions while game screens are open or F9.",
+	.description = "Stops monster AI and player actions while game screens are open.",
 	.flags       = D2RL::PluginFlags::Client | D2RL::PluginFlags::NativeHooks,
 };
 
@@ -268,19 +268,8 @@ static auto OnUiMessage(const D2RL::PluginContext* context, const D2RL::SharedEv
 }
 
 static DWORD WINAPI WatchLoop(void*) noexcept {
-	bool f9Down = false;
 	while (true) {
 		Sleep(10);
-		const bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-		if (f9 && !f9Down) {
-			if (g_engaged) {
-				g_openPanelCount = 0;
-				Disengage("F9");
-			} else if (g_isInGame == nullptr || g_isInGame()) {
-				Engage("F9");
-			}
-		}
-		f9Down = f9;
 		if (g_engaged && g_isInGame != nullptr && !g_isInGame()) {
 			g_openPanelCount = 0;
 			Disengage("left game");
