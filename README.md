@@ -6,6 +6,19 @@ world itself keeps running. Closing the screen returns control immediately.
 
 Works on D2R **3.0.91636** (single player). Addresses are hardcoded for that build.
 
+## Why
+
+Controller and keyboard/mouse players do not get the same deal from the game's menus. A
+controller player loses movement, attacks, and skills while interacting with a menu, and the
+menu covers the whole screen. A keyboard/mouse player can keep moving, attacking, and casting
+with the same menu open because the panel does not take over the screen. That makes controller
+play strictly worse during inventory management and similar screens.
+
+PoliteMonsters levels the field by applying the controller restriction to keyboard and mouse as
+well: while an inventory-style screen is open, movement, attacks, skills, and interactions are
+refused. Monster AI is held at the same time so opening a screen does not give enemies a free
+turn while the player is held in place.
+
 ## What it does
 
 | Situation | Behaviour |
