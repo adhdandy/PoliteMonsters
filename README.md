@@ -16,15 +16,15 @@ with the same menu open because the panel does not take over the screen. That ma
 play strictly worse during inventory management and similar screens.
 
 PoliteMonsters levels the field by applying the controller restriction to keyboard and mouse as
-well: while an inventory-style screen is open, movement, attacks, skills, and interactions are
-refused. Monster AI is held at the same time so opening a screen does not give enemies a free
-turn while the player is held in place.
+well: while an inventory-style screen is open, movement, attacks, and skills are refused.
+Monster AI is held at the same time so opening a screen does not give enemies a free turn while
+the player is held in place.
 
 ## What it does
 
 | Situation | Behaviour |
 |---|---|
-| Inventory / character / skills / quest log / waypoint / cube / stash / hireling / party / options open | Monster AI thinks postponed; movement, attack, skill, and interact commands refused |
+| Inventory / character / skills / quest log / waypoint / cube / stash / hireling / party / options open | Monster AI thinks postponed; movement, attack, and skill commands refused |
 | Screen closed | AI resumes on its next think, movement works normally |
 | World, timers, buffs, projectiles in flight | Keep running |
 
@@ -50,9 +50,9 @@ builds did. This plugin instead keeps the chain alive:
 - Blocks `0x4A2A00` (AI think handler) while a panel is open. Each blocked think is re-queued
   for the next frame with `0x48B890` (remove pending type-2 event) + `0x48B720` (add type-2
   event), the same pattern the engine's own idle tactic uses.
-- Wraps the client command opcodes for walk/run, skills, attacks, interaction, and entity
-  actions through `NetworkService`. While engaged each wrapper rejects the command before the
-  host handles it. Item, potion, and UI opcodes are not wrapped.
+- Wraps the client command opcodes for walk/run, controller movement, attacks, and skills
+  through `NetworkService`. While engaged each wrapper rejects the command before the host
+  handles it. Item, potion, UI, and NPC opcodes are not wrapped.
 - The AI hook is an inline hook installed through D2RLoader, byte-verified against the game
   image. The command wrappers use the supported SDK service, so they have no per-build RVAs.
   Closing the panel flips one atomic flag; nothing to wake, no unit state written, no stuck NPCs.
